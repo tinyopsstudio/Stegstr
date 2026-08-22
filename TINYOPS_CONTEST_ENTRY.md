@@ -7,7 +7,10 @@ Prepared by TinyOps Studio LLC for Freelancer contest 2774754.
 1. Removed raw payload bytes and decoded message text from browser and cryptography console logs.
 2. Removed local filenames and filesystem paths from browser, desktop, and in-app diagnostic logs.
 3. Added an automated regression test that embeds and decodes a unique private payload, then proves the payload never appears in console output.
-4. Refreshed the locked JavaScript dependency graph from 8 known audit findings, including 1 critical and 6 high findings, to zero known findings.
+4. Added a bounded outbound relay queue so signed events are not silently lost while a WebSocket is connecting or offline.
+5. Added automatic relay reconnection with capped exponential backoff, queued-event flushing, and explicit-close protection.
+6. Fixed relay shutdown so active Nostr subscriptions receive their close frames before the socket closes.
+7. Refreshed the locked JavaScript dependency graph from 8 known audit findings, including 1 critical and 6 high findings, to zero known findings.
 
 These changes preserve the existing codec and user flow while closing an important privacy gap. A steganography app should not reveal hidden content in developer tools or durable diagnostics.
 
@@ -24,8 +27,8 @@ npm audit
 
 Validated result:
 
-- 5 test files passed
-- 59 tests passed
+- 6 test files passed
+- 62 tests passed
 - Production web build passed
 - npm audit reported 0 known vulnerabilities
 

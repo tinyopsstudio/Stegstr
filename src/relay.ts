@@ -64,6 +64,12 @@ function connectRelay(
 ): RelayHandle {
   let closed = false;
   let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
+  const pending: unknown[][] = [];
+  const MAX_PENDING_MESSAGES = 256;
+  const INITIAL_RECONNECT_DELAY_MS = 1000;
+  const MAX_RECONNECT_DELAY_MS = 30000;
   const subId = "stegstr-feed-" + Math.random().toString(36).slice(2, 10);
   const subDm = "stegstr-dm-" + Math.random().toString(36).slice(2, 10);
   const dynamicSubIds = new Set<string>();
@@ -71,11 +77,28 @@ function connectRelay(
   const MAX_DYNAMIC_SUBS = 20;
   const authors = ourPubkeys.length > 0 ? ourPubkeys : ["0000000000000000000000000000000000000000000000000000000000000000"];
 
-  function send(payload: unknown[]) {
-    if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
+  function transmit(payload: unknown[]): boolean {
+    if (closed || !ws || ws.readyState !== WebSocket.OPEN) return false;
     try {
       ws.send(JSON.stringify(payload));
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function send(payload: unknown[]) {
+    if (closed || transmit(payload)) return;
+    if (pending.length >= MAX_PENDING_MESSAGES) pending.shift();
+    pending.push(payload);
+  }
+
+  function flushPending() {
+    while (!closed && pending.length > 0) {
+      const payload = pending[0];
+      if (!transmit(payload)) return;
+      pending.shift();
+    }
   }
 
   function closeDynamicSub(id: string) {
@@ -86,28 +109,59 @@ function connectRelay(
   }
 
   function close() {
+    if (closed) return;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     closed = true;
     dynamicSubTimeouts.forEach((t) => clearTimeout(t));
     dynamicSubTimeouts.clear();
+    pending.length = 0;
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
-        send(["CLOSE", subId]);
-        send(["CLOSE", subDm]);
-        dynamicSubIds.forEach((id) => send(["CLOSE", id]));
+        ws.send(JSON.stringify(["CLOSE", subId]));
+        ws.send(JSON.stringify(["CLOSE", subDm]));
+        dynamicSubIds.forEach((id) => ws?.send(JSON.stringify(["CLOSE", id])));
       } catch (_) {}
-      ws.close();
     }
+    try {
+      ws?.close();
+    } catch (_) {}
     ws = null;
   }
 
-  try {
-    ws = new WebSocket(relayUrl);
+  function scheduleReconnect() {
+    if (closed || reconnectTimer) return;
+    const delay = Math.min(INITIAL_RECONNECT_DELAY_MS * 2 ** reconnectAttempt, MAX_RECONNECT_DELAY_MS);
+    reconnectAttempt++;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      openSocket();
+    }, delay);
+  }
 
-    ws.onopen = () => {
+  function openSocket() {
+    if (closed) return;
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(relayUrl);
+      ws = socket;
+    } catch (err) {
+      onError?.(err);
+      scheduleReconnect();
+      return;
+    }
+
+    socket.onopen = () => {
       if (closed) {
-        close();
+        try {
+          socket.close();
+        } catch (_) {}
         return;
       }
+      if (ws !== socket) return;
+      reconnectAttempt = 0;
       send([
         "REQ",
         subId,
@@ -119,10 +173,11 @@ function connectRelay(
         { kinds: [9735], "#p": authors, limit: 300 },
       ]);
       send(["REQ", subDm, { kinds: [4], "#p": authors, limit: 100 }]);
+      flushPending();
     };
 
-    ws.onmessage = (ev) => {
-      if (closed) return;
+    socket.onmessage = (ev) => {
+      if (closed || ws !== socket) return;
       try {
         const msg = JSON.parse(ev.data as string) as unknown[];
         if (msg[0] === "EVENT" && msg[2]) {
@@ -150,11 +205,14 @@ function connectRelay(
       } catch (_) {}
     };
 
-    ws.onerror = (err) => onError?.(err);
-    ws.onclose = () => { ws = null; };
-  } catch (err) {
-    onError?.(err);
+    socket.onerror = (err) => onError?.(err);
+    socket.onclose = () => {
+      if (ws === socket) ws = null;
+      scheduleReconnect();
+    };
   }
+
+  openSocket();
 
   return {
     close,
