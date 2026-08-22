@@ -872,7 +872,7 @@ function App({ profile }: { profile: string | null }) {
         try {
           relayRef.current?.requestSearch(trimmed);
           relayRef.current?.requestProfileSearch(trimmed);
-          logger.logAction("search", "Search performed", { query: trimmed.slice(0, 50), networkEnabled });
+        logger.logAction("search", "Search performed", { queryLength: trimmed.length, networkEnabled });
         } catch (e) {
           console.error("[Stegstr] search request error", e);
         }
@@ -1078,7 +1078,7 @@ function App({ profile }: { profile: string | null }) {
       let file: File | null;
       if (providedPathOrFile instanceof File) {
         file = providedPathOrFile;
-        addStegoLog(`Dropped file: ${file.name}`);
+        addStegoLog(`Dropped browser image (${file.size} bytes, type: ${file.type})`);
       } else if (providedPathOrFile !== undefined && providedPathOrFile !== null) {
         return;
       } else {
@@ -1098,8 +1098,8 @@ function App({ profile }: { profile: string | null }) {
       }
       setDetecting(true);
       setStegoProgress("Reading image file...");
-      addStegoLog(`Selected: ${file.name} (${file.size} bytes, type: ${file.type})`);
-      logger.logAction("detect_started", "Decoding stego image (browser)", { name: file.name });
+      addStegoLog(`Selected browser image (${file.size} bytes, type: ${file.type})`);
+      logger.logAction("detect_started", "Decoding stego image (browser)", { fileType: file.type, fileSize: file.size });
       try {
       // Try QIM first for JPEG files, then fall back to Dot
       let result: { ok: boolean; payload?: string; error?: string } = { ok: false };
@@ -1121,7 +1121,7 @@ function App({ profile }: { profile: string | null }) {
       if (!result.ok) {
         setStegoProgress("Extracting hidden data (Dot decode)...");
         addStegoLog("Running Dot steganography decode...");
-        console.log("[App] Starting decodeStegoFile for:", file.name, "size:", file.size);
+        console.log("[App] Starting decodeStegoFile, size:", file.size, "type:", file.type);
         result = await decodeStegoFile(file);
         console.log("[App] decodeStegoFile result:", result.ok, "error:", result.error, "payloadLen:", result.payload?.length);
       }
@@ -1129,7 +1129,7 @@ function App({ profile }: { profile: string | null }) {
         const err = result.error || "Decode failed";
         addStegoLog(`FAIL: ${err}`);
         setDecodeError(err);
-        logger.logAction("detect_error", err, { name: file.name });
+        logger.logAction("detect_error", err, { fileType: file.type, fileSize: file.size });
         return;
       }
       addStegoLog(`Decode OK! Payload: ${result.payload.length} chars`);
@@ -1139,14 +1139,13 @@ function App({ profile }: { profile: string | null }) {
         if (raw.startsWith("base64:")) {
           addStegoLog("Decoding base64 payload...");
           const bytes = Uint8Array.from(atob(raw.slice(7)), (c) => c.charCodeAt(0));
-          addStegoLog(`Decoded: ${bytes.length} bytes, prefix: ${String.fromCharCode(...bytes.slice(0, 8))}`);
-          console.log("[App] Decoded bytes len:", bytes.length, "first 16:", Array.from(bytes.slice(0, 16)));
-          console.log("[App] First 8 as string:", String.fromCharCode(...bytes.slice(0, 8)));
+          addStegoLog(`Decoded: ${bytes.length} bytes`);
+          console.log("[App] Decoded bytes len:", bytes.length);
           if (!stegoCrypto.isEncryptedPayload(bytes)) {
             addStegoLog("FAIL: Missing STEGSTR1 magic header!");
             console.log("[App] FAIL: bytes don't start with STEGSTR1. Expected:", Array.from(new TextEncoder().encode("STEGSTR1")));
             setDecodeError("Not a Stegstr encrypted image");
-            logger.logAction("detect_error", "Not a Stegstr encrypted image", { name: file.name });
+            logger.logAction("detect_error", "Not a Stegstr encrypted image", { fileType: file.type, fileSize: file.size });
             return;
           }
           addStegoLog("STEGSTR1 header found! Decrypting...");
@@ -1224,12 +1223,12 @@ function App({ profile }: { profile: string | null }) {
         setDecodeError("");
         setStatus(`Loaded ${bundle.events.length} events from image.`);
         addStegoLog(`SUCCESS - Loaded ${bundle.events.length} events!`);
-        logger.logAction("detect_completed", `Loaded ${bundle.events.length} events`, { name: file.name, eventCount: bundle.events.length });
+        logger.logAction("detect_completed", `Loaded ${bundle.events.length} events`, { fileType: file.type, fileSize: file.size, eventCount: bundle.events.length });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error("[App] Detect error:", e);
         setDecodeError(msg);
-        logger.logAction("detect_error", msg, { name: file.name });
+        logger.logAction("detect_error", msg, { fileType: file.type, fileSize: file.size });
       } finally {
         setDetecting(false);
         setStegoProgress("");
@@ -1262,26 +1261,26 @@ function App({ profile }: { profile: string | null }) {
       if (!path || typeof path !== "string") return;
     }
     setDetecting(true);
-    addStegoLog(`Selected: ${path}`);
-    logger.logAction("detect_started", "Decoding stego image", { path });
+    addStegoLog("Selected desktop image");
+    logger.logAction("detect_started", "Decoding stego image", { source: "desktop_file" });
     try {
       const isJpeg = /\.jpe?g$/i.test(path);
       let result: { ok: boolean; payload?: string; error?: string };
       setStegoProgress("Extracting hidden data (Dot decode)...");
       addStegoLog("Running Dot steganography decode...");
-      console.log("[Detect] Trying Dot decode first:", path);
+      console.log("[Detect] Trying Dot decode first");
       result = await tauri.invoke<{ ok: boolean; payload?: string; error?: string }>("decode_stego_dot", { path });
       console.log("[Detect] Dot result: ok=", result.ok, "error=", result.error ?? "(none)");
       if (!result.ok) {
         addStegoLog(`Dot decode failed: ${result.error ?? "unknown error"}`);
         if (isJpeg) {
           addStegoLog("Falling back to QIM decode (JPEG)...");
-          console.log("[Detect] JPEG: falling back to QIM decode:", path);
+          console.log("[Detect] JPEG: falling back to QIM decode");
           result = await tauri.invoke<{ ok: boolean; payload?: string; error?: string }>("decode_stego_qim", { path });
           console.log("[Detect] QIM result: ok=", result.ok, "error=", result.error ?? "(none)", "payloadLen=", result.payload?.length ?? 0);
         } else {
           addStegoLog("Falling back to DWT decode (PNG/other)...");
-          console.log("[Detect] PNG/other: falling back to DWT decode:", path);
+          console.log("[Detect] PNG/other: falling back to DWT decode");
           result = await tauri.invoke<{ ok: boolean; payload?: string; error?: string }>("decode_stego_image", { path });
           console.log("[Detect] DWT result: ok=", result.ok, "error=", result.error ?? "(none)");
         }
@@ -1290,7 +1289,7 @@ function App({ profile }: { profile: string | null }) {
         const err = result.error || "Decode failed";
         addStegoLog(`FAIL: ${err}`);
         setDecodeError(err);
-        logger.logAction("detect_error", err, { path });
+        logger.logAction("detect_error", err, { source: "desktop_file" });
         return;
       }
       addStegoLog(`Dot decode OK! Payload: ${result.payload.length} chars`);
@@ -1301,7 +1300,7 @@ function App({ profile }: { profile: string | null }) {
         if (!stegoCrypto.isEncryptedPayload(bytes)) {
           addStegoLog("FAIL: Not a Stegstr encrypted image");
           setDecodeError("Not a Stegstr encrypted image");
-          logger.logAction("detect_error", "Not a Stegstr encrypted image", { path });
+          logger.logAction("detect_error", "Not a Stegstr encrypted image", { source: "desktop_file" });
           return;
         }
         let keysToTry = identities
@@ -1331,13 +1330,13 @@ function App({ profile }: { profile: string | null }) {
         jsonString = raw;
       } else {
         setDecodeError("Invalid payload");
-        logger.logAction("detect_error", "Invalid payload", { path });
+        logger.logAction("detect_error", "Invalid payload", { source: "desktop_file" });
         return;
       }
       const bundle = JSON.parse(jsonString) as NostrStateBundle;
       if (!Array.isArray(bundle.events)) {
         setDecodeError("Invalid payload");
-        logger.logAction("detect_error", "Invalid payload (events not array)", { path });
+        logger.logAction("detect_error", "Invalid payload (events not array)", { source: "desktop_file" });
         return;
       }
       const normalized = bundle.events.map((e) => ({
@@ -1381,7 +1380,7 @@ function App({ profile }: { profile: string | null }) {
       setSearchQuery("");
       setStatus(`Loaded ${bundle.events.length} events`);
       addStegoLog(`SUCCESS - Loaded ${bundle.events.length} events!`);
-      logger.logAction("detect_completed", `Loaded ${bundle.events.length} events`, { path, eventCount: bundle.events.length });
+      logger.logAction("detect_completed", `Loaded ${bundle.events.length} events`, { source: "desktop_file", eventCount: bundle.events.length });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const isTauriBridgeError = /undefined.*invoke|__TAURI_INTERNALS__/i.test(String(msg));
@@ -1390,7 +1389,7 @@ function App({ profile }: { profile: string | null }) {
           ? "Detect requires the Stegstr desktop app. Run: npm run tauri dev (not in a browser)"
           : msg
       );
-      logger.logError("Detect failed", e, { path });
+      logger.logError("Detect failed", e, { source: "desktop_file" });
     } finally {
       setDetecting(false);
       setStegoProgress("");
@@ -1462,9 +1461,9 @@ function App({ profile }: { profile: string | null }) {
         } catch (e) {
           addStegoLog(`PNG signature check error: ${e instanceof Error ? e.message : String(e)}`);
         }
-        addStegoLog(`Saved to: ${result.path}`);
+        addStegoLog("Saved exchange image successfully");
         setStatus(`Saved to exchange. B can click Detect from exchange.`);
-        logger.logAction("embed_completed", "Embed to exchange done", { path: result.path, eventCount: events.length });
+        logger.logAction("embed_completed", "Embed to exchange done", { destination: "exchange", eventCount: events.length });
       } else {
         setDecodeError(result.error || "Encode failed");
       }
@@ -1491,7 +1490,7 @@ function App({ profile }: { profile: string | null }) {
           addStegoLog("Error: No image selected");
           return;
         }
-        addStegoLog(`Cover image: ${embedCoverFile.name} (${embedCoverFile.size} bytes)`);
+        addStegoLog(`Cover image: ${embedCoverFile.size} bytes`);
         const pubkeysInEmbed = new Set(events.flatMap((e) => [e.pubkey, ...e.tags.filter((t) => t[0] === "p").map((t) => t[1])]));
         const kind0InEvents = new Set(events.filter((e) => e.kind === 0).map((e) => e.pubkey));
         const syntheticKind0: NostrEvent[] = [];
@@ -1574,7 +1573,7 @@ function App({ profile }: { profile: string | null }) {
           let resizedCover: File;
           try {
             resizedCover = await resizeCoverForPlatform(embedCoverFile, platformWidth);
-            addStegoLog(`Resized cover: ${resizedCover.name} (${resizedCover.size} bytes)`);
+            addStegoLog(`Resized cover: ${resizedCover.size} bytes`);
           } catch (e) {
             setDecodeError(`Resize failed: ${e instanceof Error ? e.message : String(e)}`);
             setEmbedding(false);
@@ -1752,16 +1751,16 @@ function App({ profile }: { profile: string | null }) {
         } catch (e) {
           addStegoLog(`PNG signature check error: ${e instanceof Error ? e.message : String(e)}`);
         }
-        addStegoLog(`Saved to: ${result.path}`);
+        addStegoLog("Saved output image successfully");
         setStatus(`Saved to ${result.path}. Finder opened.`);
-        logger.logAction("embed_completed", "Embed saved successfully", { path: result.path, eventCount: events.length });
+        logger.logAction("embed_completed", "Embed saved successfully", { destination: "desktop_file", eventCount: events.length });
         try {
           await tauri.invoke("reveal_in_finder", { path: result.path });
         } catch (_) {}
       } else {
         const err = result.error || "Encode failed";
         setDecodeError(err);
-        logger.logAction("embed_error", err, { coverPath, outputPath: finalOutputPath });
+        logger.logAction("embed_error", err, { source: "desktop_file", destination: "desktop_file" });
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

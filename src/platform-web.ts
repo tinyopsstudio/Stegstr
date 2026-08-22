@@ -36,7 +36,7 @@ export function pickImageFile(): Promise<File | null> {
 /** Decode stego payload from file. Same result shape as Tauri decode_stego_image. */
 export async function decodeStegoFile(file: File): Promise<{ ok: boolean; payload?: string; error?: string }> {
   try {
-    console.log("[platform-web] decodeStegoFile: starting for", file.name, "size:", file.size, "type:", file.type);
+    console.log("[platform-web] decodeStegoFile: starting, size:", file.size, "type:", file.type);
     const result = await decodeDotImageFile(file);
     console.log("[platform-web] decodeStegoFile: result ok=", result.ok, "payloadLen=", result.payload?.length, "error=", result.error);
     return result;
@@ -63,10 +63,8 @@ function payloadStringToBytes(payload: string): Uint8Array {
 export async function encodeStegoToBlob(coverFile: File, payload: string): Promise<Blob> {
   try {
     const payloadBytes = payloadStringToBytes(payload);
-    console.log("[platform-web] encodeStegoToBlob: coverFile=", coverFile.name, "size=", coverFile.size);
+    console.log("[platform-web] encodeStegoToBlob: cover size=", coverFile.size, "type=", coverFile.type);
     console.log("[platform-web] encodeStegoToBlob: payload string len:", payload.length, "bytes len:", payloadBytes.length);
-    console.log("[platform-web] encodeStegoToBlob: first 16 bytes:", Array.from(payloadBytes.slice(0, 16)));
-    console.log("[platform-web] encodeStegoToBlob: first 8 as string:", String.fromCharCode(...payloadBytes.slice(0, 8)));
     const blob = await encodeDotImageFile(coverFile, payloadBytes);
     console.log("[platform-web] encodeStegoToBlob: success, blob size=", blob.size);
     return blob;
@@ -79,7 +77,7 @@ export async function encodeStegoToBlob(coverFile: File, payload: string): Promi
 /** Trigger download of a blob with the given filename. */
 export function downloadBlob(blob: Blob, filename: string): void {
   try {
-    console.log("[platform-web] downloadBlob: blob size=", blob.size, "filename=", filename);
+    console.log("[platform-web] downloadBlob: blob size=", blob.size);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
